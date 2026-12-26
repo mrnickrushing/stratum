@@ -159,16 +159,26 @@ namespace Stratum.Server
         {
             while (!_stop)
             {
+                TcpClient tcp = null; Connection c = null;
                 try
                 {
-                    var tcp = _listener.AcceptTcpClient();
+                    tcp = _listener.AcceptTcpClient();
                     // Every connection costs two threads: past any number real players could reach, turn it away.
                     if (Volatile.Read(ref _live) >= MaxConnections) { try { tcp.Close(); } catch { } continue; }
-                    Interlocked.Increment(ref _live);
                     int id = Interlocked.Increment(ref _nextId);
-                    _opened.Enqueue(new Connection(id, tcp, (cn, f) => _inbox.Enqueue((cn, f)), (cn, why) => _closed.Enqueue((cn, why))) { Gone = () => Interlocked.Decrement(ref _live) });
+                    var made = new Connection(id, tcp, (cn, f) => _inbox.Enqueue((cn, f)), (cn, why) => _closed.Enqueue((cn, why))) { Gone = () => Interlocked.Decrement(ref _live) };
+                    // Counted only once it exists, and from here on closing it always takes it off the count again.
+                    Interlocked.Increment(ref _live);
+                    c = made;
+                    _opened.Enqueue(c);
+                    c.Start();
                 }
-                catch (Exception) { if (_stop) return; Thread.Sleep(50); }
+                catch (Exception)
+                {
+                    if (c != null) c.Close("could not start"); else try { tcp?.Close(); } catch { }
+                    if (_stop) return;
+                    Thread.Sleep(50);
+                }
             }
         }
 
@@ -309,6 +319,7 @@ namespace Stratum.Server
 
         const int MaxConnections = 96;
         int _live;                                   // connections open right now
+        public int OpenConnections => Volatile.Read(ref _live);
 
         void Admit(Pending p, Accounts.Result res, Accounts.Mode mode, string version, string world, int features, int outfit, byte[] look = null)
         {

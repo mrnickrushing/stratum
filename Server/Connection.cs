@@ -33,8 +33,13 @@ namespace Stratum.Server
             tcp.SendBufferSize = 1 << 18;
             tcp.ReceiveBufferSize = 1 << 16;
             _stream = tcp.GetStream();
-            new Thread(ReadLoop) { IsBackground = true, Name = "read " + id }.Start();
-            new Thread(WriteLoop) { IsBackground = true, Name = "write " + id }.Start();
+        }
+
+        // Starts reading and writing. Set Gone first: the other end may already have hung up, and then it runs at once.
+        public void Start()
+        {
+            new Thread(ReadLoop) { IsBackground = true, Name = "read " + Id }.Start();
+            new Thread(WriteLoop) { IsBackground = true, Name = "write " + Id }.Start();
         }
 
         public bool Open => Volatile.Read(ref _closed) == 0;
