@@ -766,6 +766,28 @@ namespace Stratum.Server
         }
 
         // Several worlds on one server: the list, choosing one, each keeping its own things, moving between them.
+        // Things that only look whether the port is open connect and hang up at once: none may stay counted as open,
+        // or the server ends up turning everyone away.
+        static void ConnectionChecks(string dir)
+        {
+            var srv = new GameServer(new ServerConfig { Port = 0, Dir = dir, Seed = 1, LegacyLogin = true }); srv.Start();
+            try
+            {
+                for (int i = 0; i < 3000; i++)
+                {
+                    using var t = new TcpClient("127.0.0.1", srv.Port);
+                    if (i % 2 == 0) t.LingerState = new LingerOption(true, 0);      // half of them hang up rudely (a reset)
+                }
+                using var q = new Bot(srv.Port);                 // last in the queue: once it's answered, all the others have been let in
+                Check(q.Worlds().Count > 0, "after 3000 connections that hang up at once the server still answers");
+                var end = DateTime.UtcNow.AddSeconds(10);
+                while (srv.OpenConnections != 1 && DateTime.UtcNow < end) Thread.Sleep(20);
+                int open = srv.OpenConnections;
+                Check(open == 1, $"and only the one that stayed is counted as open ({open})");
+            }
+            finally { srv.Stop(); }
+        }
+
         static void WorldChecks(string dir)
         {
             int Seed(string t) => int.TryParse(t, out int n) ? n : t.GetHashCode();
@@ -1314,6 +1336,7 @@ namespace Stratum.Server
                 using (var a = new Bot(srv4.Port)) { a.Create("\u212Ait", "other-password", "open sesame"); Check(a.Refused() != null, "a name spelled with a look-alike letter can't open a second account over Kit's save"); }
                 using (var a = new Bot(srv4.Port)) { a.Login("\u212Ait", "other-password"); Check(a.Refused() != null, "nor log in as Kit without Kit's password"); }
                 srv4.Stop();
+                ConnectionChecks(Path.Combine(dir, "connections-test"));
                 ReviewChecks();
                 MechanicsChecks();
                 EmberChecks();
